@@ -8,6 +8,8 @@ Homebridge plugin for Venstar thermostats. It talks to each thermostat directly 
 - Discovers thermostats with SSDP, and looks again every five minutes for new or moved ones.
 - Exposes thermostat mode, current temperature, target temperature, heat and cool thresholds,
   display units, and the fan setting.
+- Offers only the modes a thermostat accepts. A thermostat set up as a simple thermostat has no
+  Auto, which it only says when asked, so Auto disappears the first time the thermostat refuses it.
 - Answers HomeKit reads from the last known state and refreshes in the background, so a slow
   thermostat does not stall the Home app.
 - Keeps thermostats in HomeKit while they are offline.

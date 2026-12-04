@@ -6,8 +6,10 @@ import { describe } from "./log.js";
 import { AccessoryRegistry } from "./registry.js";
 import { DEFAULT_TIMING, PLATFORM_NAME, PLUGIN_NAME, SSDP_SEARCH_TARGET, type Timing } from "./settings.js";
 
-interface Context {
+export interface Context {
   device?: Thermostat;
+  // Set once the thermostat refuses Auto, so HomeKit stops offering it across restarts.
+  autoRefused?: boolean;
 }
 
 export interface PlatformDependencies {

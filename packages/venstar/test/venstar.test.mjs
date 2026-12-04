@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  availableModes,
   buildControlFromChange,
+  isAutoModeRefusal,
   mapVenstarToHomeKit,
   parseVenstarInfo,
   VenstarMode
@@ -100,5 +102,21 @@ describe("Venstar mapping", () => {
       heattemp: 68,
       cooltemp: 77
     });
+  });
+
+  it("reads the modes the thermostat reports available", () => {
+    const modes = (availablemodes) => availableModes(parseVenstarInfo({ ...fahrenheitInfo, availablemodes }));
+
+    assert.deepEqual(modes(undefined), [0, 1, 2, 3]);
+    assert.deepEqual(modes(0), [0, 1, 2, 3]);
+    assert.deepEqual(modes("1"), [0, 1, 2]);
+    assert.deepEqual(modes(2), [0, 1]);
+    assert.deepEqual(modes(3), [0, 2]);
+  });
+
+  it("recognizes a thermostat refusing auto mode", () => {
+    assert.equal(isAutoModeRefusal(new Error("Failed to update thermostat control: Auto mode is not allowed when using simple thermostat")), true);
+    assert.equal(isAutoModeRefusal(new Error("Failed to update thermostat control: request timed out")), false);
+    assert.equal(isAutoModeRefusal("Auto mode is not allowed"), false);
   });
 });
