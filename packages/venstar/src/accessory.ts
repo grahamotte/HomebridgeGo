@@ -1,15 +1,16 @@
 import type { CharacteristicValue, PlatformAccessory, Service } from "homebridge";
 import { serialNumber, type Thermostat } from "./discovery.js";
 import { describe, Reachability } from "./log.js";
-import type { GoVenstarPlatform } from "./platform.js";
+import type { Context, GoVenstarPlatform } from "./platform.js";
 import type { Timing } from "./settings.js";
 import {
   buildControlFromChange,
+  isAutoModeRefusal,
   mapVenstarToHomeKit,
   VenstarClient,
   type ThermostatChange,
   type ThermostatValues,
-  type VenstarMode
+  VenstarMode
 } from "./venstar.js";
 
 // HomeKit reads are answered from the last known state and refreshed in the background,
@@ -23,6 +24,7 @@ export class ThermostatAccessory {
   private refreshedAt = 0;
   private refreshing?: Promise<ThermostatValues>;
   private pollTimer?: ReturnType<typeof setInterval>;
+  private validModes?: string;
 
   constructor(
     private readonly platform: GoVenstarPlatform,
@@ -37,6 +39,7 @@ export class ThermostatAccessory {
     this.fan = accessory.getService(Service.Fanv2) ?? accessory.addService(Service.Fanv2);
     this.setInfo();
     this.bind();
+    this.setValidModes();
     this.pollTimer = setInterval(() => this.poll(), timing.pollIntervalMs);
     this.pollTimer.unref?.();
     this.poll();
@@ -143,6 +146,11 @@ export class ThermostatAccessory {
       await new Promise((resolve) => setTimeout(resolve, this.timing.settleMs));
       await this.refresh();
     } catch (error) {
+      if (change.mode === VenstarMode.Auto && isAutoModeRefusal(error)) {
+        this.refuseAuto(error);
+        throw this.communicationFailure();
+      }
+
       if (!this.reachability.isDown) {
         this.platform.log.warn(`${this.device.name}: update failed: ${describe(error)}`);
       }
@@ -151,11 +159,42 @@ export class ThermostatAccessory {
     }
   }
 
+  // A thermostat set up as simple has no Auto but still reports every mode, so the first refusal
+  // is remembered on the accessory and Auto disappears from the Home app from then on.
+  private refuseAuto(error: unknown): void {
+    this.platform.log.warn(`${this.device.name}: ${describe(error)}; hiding auto mode`);
+    const context = this.accessory.context as Context;
+    if (!context.autoRefused) {
+      context.autoRefused = true;
+      this.platform.api.updatePlatformAccessories([this.accessory]);
+    }
+
+    this.setValidModes();
+    if (this.values) {
+      const { Characteristic } = this.platform;
+      this.thermostat.getCharacteristic(Characteristic.TargetHeatingCoolingState).updateValue(this.values.targetHeatingCoolingState);
+    }
+  }
+
+  private setValidModes(): void {
+    const { Characteristic } = this.platform;
+    const autoRefused = (this.accessory.context as Context).autoRefused === true;
+    const available = this.values?.availableModes ?? [VenstarMode.Off, VenstarMode.Heat, VenstarMode.Cool, VenstarMode.Auto];
+    // The thermostat's own mode stays listed, so HomeKit can always show what it is doing.
+    const modes = available.filter((mode) => mode === this.values?.mode || !(autoRefused && mode === VenstarMode.Auto));
+    const key = modes.join(",");
+    if (key !== this.validModes) {
+      this.validModes = key;
+      this.thermostat.getCharacteristic(Characteristic.TargetHeatingCoolingState).setProps({ validValues: modes });
+    }
+  }
+
   private apply(values: ThermostatValues): ThermostatValues {
     const { Characteristic } = this.platform;
     this.values = values;
     this.refreshedAt = Date.now();
     this.reachability.succeeded();
+    this.setValidModes();
     this.thermostat.getCharacteristic(Characteristic.CurrentHeatingCoolingState).updateValue(values.currentHeatingCoolingState);
     this.thermostat.getCharacteristic(Characteristic.TargetHeatingCoolingState).updateValue(values.targetHeatingCoolingState);
     this.thermostat.getCharacteristic(Characteristic.TemperatureDisplayUnits).updateValue(values.temperatureDisplayUnits);

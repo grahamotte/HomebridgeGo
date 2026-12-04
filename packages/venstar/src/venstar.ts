@@ -25,6 +25,8 @@ export interface VenstarInfo {
   readonly cooltempmax?: number;
   readonly heattempmin?: number;
   readonly heattempmax?: number;
+  // 0 or missing: every mode, 1: heat and cool, 2: heat only, 3: cool only.
+  readonly availablemodes?: number;
 }
 
 export interface VenstarControl {
@@ -50,6 +52,7 @@ export interface ThermostatValues {
   readonly heatingThresholdTemperature: number;
   readonly coolingThresholdTemperature: number;
   readonly fanActive: number;
+  readonly availableModes: readonly VenstarMode[];
 }
 
 export interface ThermostatChange {
@@ -146,7 +149,8 @@ export function parseVenstarInfo(data: unknown): VenstarInfo {
     cooltempmin: readOptionalNumber(data.cooltempmin),
     cooltempmax: readOptionalNumber(data.cooltempmax),
     heattempmin: readOptionalNumber(data.heattempmin),
-    heattempmax: readOptionalNumber(data.heattempmax)
+    heattempmax: readOptionalNumber(data.heattempmax),
+    availablemodes: readOptionalNumber(data.availablemodes)
   };
 }
 
@@ -171,8 +175,30 @@ export function mapVenstarToHomeKit(info: VenstarInfo): ThermostatValues {
     targetHeatingCoolingState: targetStateForVenstarMode(info.mode),
     heatingThresholdTemperature: clamp(heatTemperature, 0, 25),
     coolingThresholdTemperature: clamp(coolTemperature, 10, 35),
-    fanActive: info.fan === 0 ? 0 : 1
+    fanActive: info.fan === 0 ? 0 : 1,
+    availableModes: availableModes(info)
   };
+}
+
+// The modes the thermostat says it accepts. A ColorTouch set up as a simple thermostat still
+// reports every mode here and refuses Auto only when asked; see isAutoModeRefusal.
+export function availableModes(info: VenstarInfo): VenstarMode[] {
+  switch (info.availablemodes) {
+    case 1:
+      return [VenstarMode.Off, VenstarMode.Heat, VenstarMode.Cool];
+    case 2:
+      return [VenstarMode.Off, VenstarMode.Heat];
+    case 3:
+      return [VenstarMode.Off, VenstarMode.Cool];
+    default:
+      return [VenstarMode.Off, VenstarMode.Heat, VenstarMode.Cool, VenstarMode.Auto];
+  }
+}
+
+// The thermostat answers an Auto request it cannot take with
+// "Auto mode is not allowed when using simple thermostat".
+export function isAutoModeRefusal(error: unknown): boolean {
+  return error instanceof Error && /auto mode is not allowed/i.test(error.message);
 }
 
 export function buildControlFromChange(current: ThermostatValues, change: ThermostatChange): VenstarControl {

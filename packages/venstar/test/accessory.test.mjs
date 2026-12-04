@@ -83,6 +83,43 @@ describe("ThermostatAccessory", () => {
     assert.ok(messages.info.includes("Hallway: setting mode 1, fan 0, heat 69.8, cool 76"));
   });
 
+  it("offers every mode when the thermostat reports all modes available", async () => {
+    const { characteristic } = await added({ thermostats: new FakeThermostats({ [HOST]: info({ availablemodes: 0 }) }) });
+
+    assert.deepEqual(characteristic("Thermostat", "TargetHeatingCoolingState").props, { validValues: [0, 1, 2, 3] });
+  });
+
+  it("offers only the modes the thermostat reports available", async () => {
+    const { characteristic } = await added({ thermostats: new FakeThermostats({ [HOST]: info({ availablemodes: 2 }) }) });
+
+    assert.deepEqual(characteristic("Thermostat", "TargetHeatingCoolingState").props, { validValues: [0, 1] });
+  });
+
+  it("hides auto mode once a simple thermostat refuses it, and remembers that across restarts", async () => {
+    const thermostats = new FakeThermostats({ [HOST]: info({ availablemodes: 0 }) });
+    thermostats.simple.add(HOST);
+    const { accessory, api, characteristic, messages } = await added({ thermostats });
+    const mode = characteristic("Thermostat", "TargetHeatingCoolingState");
+
+    await assert.rejects(mode.setHandler(3), api.hap.HapStatusError);
+
+    assert.deepEqual(mode.props, { validValues: [0, 1, 2] });
+    assert.equal(mode.value, 1);
+    assert.equal(accessory.context.autoRefused, true);
+    assert.ok(api.updated.includes(accessory));
+    assert.deepEqual(messages.warn, ["Hallway: Failed to update thermostat control: Auto mode is not allowed when using simple thermostat; hiding auto mode"]);
+
+    await mode.setHandler(2);
+    assert.equal(thermostats.devices[HOST].mode, 2);
+
+    running.platform.stop();
+    mode.props = undefined;
+    running = createPlatform({ thermostats: new FakeThermostats({}), ssdp: [] });
+    running.platform.configureAccessory(accessory);
+    running.platform.start();
+    assert.deepEqual(mode.props, { validValues: [0, 1, 2] });
+  });
+
   it("rejects a write with a communication failure when the thermostat is unreachable", async () => {
     const { api, characteristic, thermostats } = await added();
     delete thermostats.devices[HOST];

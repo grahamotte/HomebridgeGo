@@ -16,6 +16,7 @@ export class FakeThermostats {
   constructor(devices = { [HOST]: info() }) {
     this.devices = devices;
     this.controls = [];
+    this.simple = new Set();
     this.fetch = async (url, init = {}) => {
       const target = new URL(String(url));
       const device = this.devices[target.host];
@@ -26,6 +27,11 @@ export class FakeThermostats {
       if (target.pathname === "/control" && init.method === "POST") {
         const control = Object.fromEntries([...target.searchParams].map(([key, value]) => [key, Number(value)]));
         this.controls.push({ host: target.host, ...control });
+        // A ColorTouch set up as a simple thermostat answers this way and still reports availablemodes 0.
+        if (this.simple?.has(target.host) && control.mode === 3) {
+          return json({ error: true, reason: "Auto mode is not allowed when using simple thermostat" });
+        }
+
         Object.assign(device, control);
         return json({ success: true });
       }
