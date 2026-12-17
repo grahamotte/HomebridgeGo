@@ -14,6 +14,7 @@ export class FanAccessory {
   private client: WacClient;
   private values?: FanValues;
   private refreshedAt = 0;
+  private failingSince?: number;
   private refreshing?: Promise<FanValues>;
   private pollTimer?: ReturnType<typeof setInterval>;
 
@@ -114,13 +115,25 @@ export class FanAccessory {
     this.refreshing ??= this.client.getState()
       .then((state) => this.apply(state))
       .catch((error: unknown) => {
-        this.reachability.failed(error);
+        this.pollFailed(error);
         throw error;
       })
       .finally(() => {
         this.refreshing = undefined;
       });
     return this.refreshing;
+  }
+
+  // A single failed poll is usually a Wi-Fi blip, so keep showing the last known state
+  // until polls have kept failing for `unreachableAfterMs`, and only then report Not Responding.
+  private pollFailed(error: unknown): void {
+    const now = Date.now();
+    this.failingSince ??= now;
+    if (this.reachability.isDown || now - this.failingSince >= this.timing.unreachableAfterMs) {
+      this.reachability.failed(error);
+    } else {
+      this.platform.log.debug(`${this.device.deviceName}: poll failed: ${describe(error)}`);
+    }
   }
 
   private async setActive(value: CharacteristicValue): Promise<void> {
@@ -152,6 +165,7 @@ export class FanAccessory {
     const values = mapState(state);
     this.values = values;
     this.refreshedAt = Date.now();
+    this.failingSince = undefined;
     this.reachability.succeeded();
     this.fan.getCharacteristic(Characteristic.Active).updateValue(values.active);
     this.fan.getCharacteristic(Characteristic.RotationSpeed).updateValue(values.speed);
