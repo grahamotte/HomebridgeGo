@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { createPlatform, FakeFans, FakePlatformAccessory, HOST, info, state, until } from "./fakes.mjs";
+import { createPlatform, FakeFans, FakePlatformAccessory, HOST, info, settle, state, until } from "./fakes.mjs";
 
 const originalFetch = globalThis.fetch;
 let running;
@@ -76,6 +76,41 @@ describe("FanAccessory", () => {
     assert.equal(await handler(), 0);
 
     assert.deepEqual(messages.warn, ["Center: unreachable: Fan request failed: connect ECONNREFUSED"]);
+  });
+
+  it("rides out brief poll failures and reports not responding only once they persist", async (t) => {
+    const fans = new FakeFans();
+    const { characteristic, messages } = await added({ fans, timing: { unreachableAfterMs: 20000 } });
+    const device = fans.devices[HOST];
+    const handler = characteristic("Fanv2", "Active").getHandler;
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const failedPolls = () => messages.debug.filter((message) => message.startsWith("Center: poll failed")).length;
+
+    delete fans.devices[HOST];
+    now += 10000;
+    assert.equal(await handler(), 0);
+    await until(() => failedPolls() === 1);
+    fans.devices[HOST] = device;
+    now += 10000;
+    assert.equal(await handler(), 0);
+    await settle();
+
+    delete fans.devices[HOST];
+    for (const expected of [2, 3]) {
+      now += 10000;
+      assert.equal(await handler(), 0);
+      await until(() => failedPolls() === expected);
+    }
+    assert.deepEqual(messages.warn, []);
+    now += 10000;
+    assert.equal(await handler(), 0);
+    await until(() => messages.warn.length === 1);
+    now += 10000;
+    await assert.rejects(handler(), running.api.hap.HapStatusError);
+
+    assert.deepEqual(messages.warn, ["Center: unreachable: Fan request failed: connect ECONNREFUSED"]);
+    assert.ok(!messages.info.includes("Center: reachable again"));
   });
 
   it("turns the fan on at its last speed", async () => {

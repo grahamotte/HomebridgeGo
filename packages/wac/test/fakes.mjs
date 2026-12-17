@@ -7,7 +7,8 @@ export const FAST_TIMING = {
   sweepIntervalMs: 60000,
   requestTimeoutMs: 200,
   pollIntervalMs: 60000,
-  cacheTtlMs: 5000
+  cacheTtlMs: 5000,
+  unreachableAfterMs: 0
 };
 
 export function info(overrides = {}) {
